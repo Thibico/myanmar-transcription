@@ -196,7 +196,10 @@ run count. Click one to open it.
 On the job page:
 
 - The **audio player** sits at the top and stays visible as you scroll.
-- Click **Transcribe with Google STT v2** to start a run.
+- Click **Transcribe with Google STT v2**. A dialog shows the audio length
+  and estimated cost, and warns you if the file already has runs — since
+  transcribing again is charged again. Nothing is spent until you confirm.
+  (Enter confirms, Escape cancels.)
 
 Progress streams live. For a long file you'll see the status move through
 `chunking` → `running`, with the progress bar advancing once per chunk as

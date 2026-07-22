@@ -39,6 +39,7 @@ interface Segment {
 interface ProviderInfo {
   id: string;
   label: string;
+  model: string;
   configured: boolean;
 }
 
@@ -100,6 +101,116 @@ function AutoGrowTextarea({
   );
 }
 
+/**
+ * Confirmation before a run, because clicking Transcribe spends money.
+ *
+ * Escape and backdrop-click both cancel; Confirm is focused on open so the
+ * keyboard path is Enter to proceed, Escape to back out. The estimate is
+ * repeated here rather than relying on the caller having read it elsewhere on
+ * the page — this dialog is the last point before the charge.
+ */
+function ConfirmRunDialog({
+  providerLabel,
+  model,
+  durationSec,
+  estimate,
+  rateNote,
+  existingRuns,
+  onConfirm,
+  onCancel,
+}: {
+  providerLabel: string;
+  model: string;
+  durationSec: number | null;
+  estimate: string | null;
+  rateNote: string;
+  existingRuns: number;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const confirmRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    confirmRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onCancel();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onCancel]);
+
+  const minutes = durationSec != null ? durationSec / 60 : null;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+      onClick={onCancel}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="confirm-run-title"
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-md rounded-xl border border-neutral-200 bg-white p-5 shadow-xl dark:border-neutral-800 dark:bg-neutral-950"
+      >
+        <h2 id="confirm-run-title" className="text-base font-semibold">
+          Start transcription?
+        </h2>
+
+        <dl className="mt-4 space-y-2 text-sm">
+          <div className="flex justify-between gap-4">
+            <dt className="text-neutral-500">Provider</dt>
+            <dd className="text-right">
+              {providerLabel} <span className="text-neutral-500">({model})</span>
+            </dd>
+          </div>
+          <div className="flex justify-between gap-4">
+            <dt className="text-neutral-500">Audio length</dt>
+            <dd className="text-right">
+              {minutes != null ? `${minutes.toFixed(1)} min` : "unknown"}
+            </dd>
+          </div>
+          <div className="flex justify-between gap-4 border-t border-neutral-200 pt-2 dark:border-neutral-800">
+            <dt className="font-medium">Estimated cost</dt>
+            <dd className="text-right font-medium">{estimate ?? "unknown"}</dd>
+          </div>
+        </dl>
+
+        <p className="mt-3 text-xs text-neutral-500">{rateNote}</p>
+
+        {existingRuns > 0 && (
+          <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
+            This file already has {existingRuns} run{existingRuns === 1 ? "" : "s"}. Transcribing
+            again is charged again.
+          </p>
+        )}
+
+        {durationSec == null && (
+          <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
+            Audio length couldn&apos;t be determined, so there&apos;s no estimate for this file.
+          </p>
+        )}
+
+        <div className="mt-5 flex justify-end gap-2">
+          <button
+            onClick={onCancel}
+            className="rounded-lg border border-neutral-300 px-4 py-2 text-sm hover:bg-neutral-50 dark:border-neutral-700 dark:hover:bg-neutral-900"
+          >
+            Cancel
+          </button>
+          <button
+            ref={confirmRef}
+            onClick={onConfirm}
+            className="rounded-lg bg-neutral-900 px-4 py-2 text-sm font-medium text-white hover:bg-neutral-700 dark:bg-neutral-100 dark:text-neutral-900"
+          >
+            Transcribe
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function formatClock(sec: number): string {
   const m = Math.floor(sec / 60);
   const s = sec % 60;
@@ -117,6 +228,8 @@ export default function JobDetail({ jobId }: { jobId: string }) {
   const [notFound, setNotFound] = useState(false);
   const [postBusy, setPostBusy] = useState<"cleanup" | "translate" | null>(null);
   const [postError, setPostError] = useState<string | null>(null);
+  /** Provider awaiting cost confirmation, or null when no dialog is open. */
+  const [pending, setPending] = useState<ProviderInfo | null>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
 
   const refetch = useCallback(async () => {
@@ -168,6 +281,7 @@ export default function JobDetail({ jobId }: { jobId: string }) {
   }, [jobId, refetch]);
 
   const startRun = async (providerId: string) => {
+    setPending(null);
     const res = await fetch(`/api/jobs/${jobId}/runs`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -269,7 +383,7 @@ export default function JobDetail({ jobId }: { jobId: string }) {
         {providers.map((p) => (
           <button
             key={p.id}
-            onClick={() => startRun(p.id)}
+            onClick={() => setPending(p)}
             disabled={!p.configured}
             title={p.configured ? undefined : "Configure in Settings first"}
             className="rounded-lg border border-neutral-300 px-3 py-1.5 text-sm hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-neutral-700 dark:hover:bg-neutral-900"
@@ -439,6 +553,19 @@ export default function JobDetail({ jobId }: { jobId: string }) {
         <p className="text-sm text-neutral-500">
           No transcription runs yet — pick a provider above to start one.
         </p>
+      )}
+
+      {pending && (
+        <ConfirmRunDialog
+          providerLabel={pending.label}
+          model={pending.model}
+          durationSec={job.duration_sec}
+          estimate={estimate}
+          rateNote={describeRate(rate)}
+          existingRuns={runs.length}
+          onConfirm={() => startRun(pending.id)}
+          onCancel={() => setPending(null)}
+        />
       )}
     </div>
   );
