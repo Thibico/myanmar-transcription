@@ -14,6 +14,14 @@ export const SETTING_KEYS = {
   google_model: { env: "GOOGLE_MODEL", secret: false },
   /** Post-processing (Burmese cleanup + English translation). */
   anthropic_api_key: { env: "ANTHROPIC_API_KEY", secret: true },
+  /**
+   * Cost-estimate rate overrides. Display only — these never affect what
+   * Google actually bills. The manual rate wins over the billing catalog,
+   * because auto-matching a SKU can pick the wrong one and volume tiers
+   * depend on monthly usage the app cannot see.
+   */
+  google_usd_per_minute: { env: "GOOGLE_USD_PER_MINUTE", secret: false },
+  google_price_sku_id: { env: "GOOGLE_PRICE_SKU_ID", secret: false },
 } as const;
 
 /**

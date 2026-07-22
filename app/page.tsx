@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { formatEstimate } from "@/lib/pricing";
+import { describeRate, formatEstimate } from "@/lib/pricing/format";
+import { useRate } from "@/lib/pricing/use-rate";
 
 interface JobListItem {
   id: string;
@@ -34,6 +35,7 @@ function formatDuration(sec: number | null): string {
 }
 
 export default function HomePage() {
+  const rate = useRate();
   const [jobs, setJobs] = useState<JobListItem[]>([]);
   const [providers, setProviders] = useState<ProviderInfo[]>([]);
   const [uploading, setUploading] = useState(false);
@@ -151,11 +153,11 @@ export default function HomePage() {
                   <span className="min-w-0 flex-1 truncate font-medium">{job.filename}</span>
                   <span className="text-xs text-neutral-500">
                     {formatDuration(job.duration_sec)} · {formatBytes(job.bytes)}
-                    {formatEstimate(job.duration_sec) && (
+                    {formatEstimate(job.duration_sec, rate.usdPerMinute) && (
                       <>
                         {" · "}
-                        <span title="Estimated Google Speech-to-Text cost per transcription run">
-                          {formatEstimate(job.duration_sec)}
+                        <span title={describeRate(rate)}>
+                          {formatEstimate(job.duration_sec, rate.usdPerMinute)}
                         </span>
                       </>
                     )}

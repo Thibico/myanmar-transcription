@@ -159,7 +159,8 @@ Copy `.env.example` to `.env` to get started.
 | Region | `GOOGLE_REGION` | `asia-southeast1` | See the region table above. |
 | Model | `GOOGLE_MODEL` | `chirp_2` | |
 | Anthropic key | `ANTHROPIC_API_KEY` | — | Only needed for Clean up / Translate. |
-| Cost estimate rate | `NEXT_PUBLIC_GOOGLE_STT_USD_PER_MINUTE` | `0.016` | Display only — never affects what Google bills. See [Cost](#cost). |
+| Rate override | `GOOGLE_USD_PER_MINUTE` | live catalog, else `0.016` | Display only — never affects what Google bills. See [Cost](#cost). |
+| Pinned price SKU | `GOOGLE_PRICE_SKU_ID` | best guess | Which catalog SKU to price against. |
 
 A minimal `.env` is two lines:
 
@@ -340,11 +341,45 @@ make it less honest rather than more accurate:
   matter if the increment were 15 seconds, as it is for the on-prem
   product.)
 
-If your account is on volume pricing — tiers reportedly go as low as
-$0.004/min — or the published rate changes, override it:
+### Where the rate comes from
+
+The app resolves it in strict precedence:
+
+1. **A rate you pinned** in Settings → Cost estimates. Always wins.
+2. **Google's Cloud Billing Catalog API**, cached and refreshed at most daily.
+3. **The published standard rate** ($0.016/min).
+
+To enable the live fetch, turn on the Billing API for your project:
+<https://console.cloud.google.com/apis/library/cloudbilling.googleapis.com>
+
+Then hit **Fetch latest prices** in Settings. Your existing service account
+can read the catalog — no extra IAM role needed.
+
+### Why there's a manual override
+
+Because auto-matching a SKU is genuinely unreliable, and the app tells you
+which one it used rather than hiding it. The Speech-to-Text service publishes
+these, among others:
+
+| SKU | Rate |
+|---|---|
+| Dynamic Batch Recognition (Logged) | $0.00225/min |
+| Dynamic Batch Recognition | $0.003/min |
+| Recognition (Logged) | $0.012/min |
+| **Recognition** ← default guess | **$0.016/min** |
+| Audio Length Premium | $0.036/min |
+| Medical Dictation | $0.078/min |
+
+That's a 35× spread. The default picks plain **Recognition**, deliberately
+avoiding the cheaper *(Logged)* variants — those require opting into data
+logging, so defaulting to one would understate your bill. If your account
+bills differently, pin the right SKU or the rate itself in Settings.
+
+Both are also settable from `.env`:
 
 ```bash
-NEXT_PUBLIC_GOOGLE_STT_USD_PER_MINUTE=0.004
+GOOGLE_USD_PER_MINUTE=0.004     # pin a rate outright
+GOOGLE_PRICE_SKU_ID=...         # or pin which SKU to price against
 ```
 
 The Clean up and Translate passes bill against your Anthropic account

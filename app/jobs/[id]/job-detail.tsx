@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { USD_PER_MINUTE, formatEstimate } from "@/lib/pricing";
+import { describeRate, formatEstimate } from "@/lib/pricing/format";
+import { useRate } from "@/lib/pricing/use-rate";
 
 interface Job {
   id: string;
@@ -106,6 +107,7 @@ function formatClock(sec: number): string {
 }
 
 export default function JobDetail({ jobId }: { jobId: string }) {
+  const rate = useRate();
   const [job, setJob] = useState<Job | null>(null);
   const [runs, setRuns] = useState<Run[]>([]);
   const [segments, setSegments] = useState<Segment[]>([]);
@@ -227,7 +229,7 @@ export default function JobDetail({ jobId }: { jobId: string }) {
     () => segments.filter((s) => s.run_id === activeRunId),
     [segments, activeRunId]
   );
-  const estimate = formatEstimate(job?.duration_sec);
+  const estimate = formatEstimate(job?.duration_sec, rate.usdPerMinute);
 
   if (notFound) return <p className="text-sm text-neutral-500">Job not found.</p>;
   if (!job) return <p className="text-sm text-neutral-500">Loading…</p>;
@@ -244,7 +246,7 @@ export default function JobDetail({ jobId }: { jobId: string }) {
           {estimate && (
             <>
               {" · "}
-              <span title={`Estimated at ${USD_PER_MINUTE.toFixed(3)} USD/min. Each run costs this again.`}>
+              <span title={`${describeRate(rate)} Each run costs this again.`}>
                 {estimate} per transcription run
               </span>
             </>
