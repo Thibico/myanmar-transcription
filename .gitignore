@@ -45,6 +45,11 @@ next-env.d.ts
 # app data (audio uploads, sqlite db, secrets)
 /data/
 
+# service-account keys — anything in here can spend against your billing account
+/keys/
+*service-account*.json
+*-credentials.json
+
 # local test fixtures and one-off transfer artifacts
 /test-audio/
 *.bundle
