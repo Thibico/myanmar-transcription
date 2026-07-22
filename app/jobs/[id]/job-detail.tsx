@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { USD_PER_MINUTE, formatEstimate } from "@/lib/pricing";
 
 interface Job {
   id: string;
@@ -226,6 +227,7 @@ export default function JobDetail({ jobId }: { jobId: string }) {
     () => segments.filter((s) => s.run_id === activeRunId),
     [segments, activeRunId]
   );
+  const estimate = formatEstimate(job?.duration_sec);
 
   if (notFound) return <p className="text-sm text-neutral-500">Job not found.</p>;
   if (!job) return <p className="text-sm text-neutral-500">Loading…</p>;
@@ -234,6 +236,20 @@ export default function JobDetail({ jobId }: { jobId: string }) {
     <div className="space-y-6">
       <div>
         <h1 className="text-lg font-semibold">{job.filename}</h1>
+        <p className="mt-1 text-sm text-neutral-500">
+          {job.duration_sec != null &&
+            `${Math.floor(job.duration_sec / 60)}:${String(
+              Math.round(job.duration_sec % 60)
+            ).padStart(2, "0")}`}
+          {estimate && (
+            <>
+              {" · "}
+              <span title={`Estimated at ${USD_PER_MINUTE.toFixed(3)} USD/min. Each run costs this again.`}>
+                {estimate} per transcription run
+              </span>
+            </>
+          )}
+        </p>
       </div>
 
       <div className="sticky top-0 z-10 -mx-6 border-b border-neutral-200 bg-white/95 px-6 py-3 backdrop-blur dark:border-neutral-800 dark:bg-neutral-950/95">

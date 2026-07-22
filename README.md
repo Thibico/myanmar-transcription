@@ -159,6 +159,7 @@ Copy `.env.example` to `.env` to get started.
 | Region | `GOOGLE_REGION` | `asia-southeast1` | See the region table above. |
 | Model | `GOOGLE_MODEL` | `chirp_2` | |
 | Anthropic key | `ANTHROPIC_API_KEY` | — | Only needed for Clean up / Translate. |
+| Cost estimate rate | `NEXT_PUBLIC_GOOGLE_STT_USD_PER_MINUTE` | `0.016` | Display only — never affects what Google bills. See [Cost](#cost). |
 
 A minimal `.env` is two lines:
 
@@ -315,11 +316,40 @@ Two things worth knowing:
 ## Cost
 
 Google Speech-to-Text bills roughly **$0.016/minute (~$0.96/hour)**. A
-two-minute clip costs under three cents. There's a monthly free tier
-(currently 60 minutes), and new accounts get free credit.
+two-minute clip costs under three cents. New accounts get free credit, and
+there's a monthly free tier.
 
-The Clean up and Translate passes bill against your Anthropic account, in
-proportion to transcript length rather than audio length.
+**The app shows an estimate before you spend anything** — on each row of the
+job list, and under the filename on the job page. It's per *run*, so
+re-transcribing the same file costs the estimate again.
+
+| Clip length | Estimate |
+|---|---|
+| 30 seconds | <$0.01 |
+| 10 minutes | ~$0.16 |
+| 1 hour | ~$0.96 |
+| 3 hours | ~$2.88 |
+
+Two things the estimate deliberately ignores, because including them would
+make it less honest rather than more accurate:
+
+- **The free tier**, which would make every estimate read $0.00 right up
+  until the month it doesn't.
+- **Per-request rounding.** v2 rounds to about the second, so splitting a
+  long file into chunks costs the same as sending it whole. (This would
+  matter if the increment were 15 seconds, as it is for the on-prem
+  product.)
+
+If your account is on volume pricing — tiers reportedly go as low as
+$0.004/min — or the published rate changes, override it:
+
+```bash
+NEXT_PUBLIC_GOOGLE_STT_USD_PER_MINUTE=0.004
+```
+
+The Clean up and Translate passes bill against your Anthropic account
+instead, in proportion to transcript length rather than audio length. They
+aren't included in the estimate.
 
 ---
 

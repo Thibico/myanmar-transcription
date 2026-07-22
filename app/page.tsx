@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { formatEstimate } from "@/lib/pricing";
 
 interface JobListItem {
   id: string;
@@ -150,6 +151,14 @@ export default function HomePage() {
                   <span className="min-w-0 flex-1 truncate font-medium">{job.filename}</span>
                   <span className="text-xs text-neutral-500">
                     {formatDuration(job.duration_sec)} · {formatBytes(job.bytes)}
+                    {formatEstimate(job.duration_sec) && (
+                      <>
+                        {" · "}
+                        <span title="Estimated Google Speech-to-Text cost per transcription run">
+                          {formatEstimate(job.duration_sec)}
+                        </span>
+                      </>
+                    )}
                   </span>
                   <span className="rounded-full bg-neutral-100 px-2 py-0.5 text-xs text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300">
                     {job.run_count} run{job.run_count === 1 ? "" : "s"}
