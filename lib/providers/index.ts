@@ -1,13 +1,14 @@
-import { groqProvider } from "./groq";
+import { googleProvider } from "./google";
 import type { ProviderId, TranscriptionProvider } from "./types";
 
 /**
- * Provider registry. Adding a provider (OpenAI, Google STT v2, local
- * faster-whisper) means one new file implementing TranscriptionProvider
- * plus an entry here — nothing else changes.
+ * Provider registry. Google STT v2 is the only entry: every Whisper-family
+ * provider (OpenAI, Groq, local faster-whisper) was tested against Burmese
+ * audio and none produced Myanmar script, so they were removed rather than
+ * left as misleading options.
  */
-export const providers: Partial<Record<ProviderId, TranscriptionProvider>> = {
-  groq: groqProvider,
+export const providers: Record<ProviderId, TranscriptionProvider> = {
+  google: googleProvider,
 };
 
 export function getProvider(id: string): TranscriptionProvider | undefined {

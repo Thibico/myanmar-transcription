@@ -9,7 +9,9 @@
     "lint": "eslint"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^0.112.5",
     "better-sqlite3": "^13.0.1",
+    "google-auth-library": "^10.9.0",
     "is-zawgyi": "^1.0.3",
     "next": "16.2.11",
     "rabbit-node": "^1.0.4",

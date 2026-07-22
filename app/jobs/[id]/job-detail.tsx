@@ -26,8 +26,12 @@ interface Segment {
   idx: number;
   start_sec: number;
   end_sec: number;
+  /** Verbatim layer: exactly what the recogniser returned. Never overwritten. */
   text: string;
   edited_text: string | null;
+  /** Editorial layer, populated on demand by the Claude passes. */
+  cleaned_text: string | null;
+  translation: string | null;
 }
 
 interface ProviderInfo {
@@ -58,6 +62,8 @@ export default function JobDetail({ jobId }: { jobId: string }) {
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const [currentTime, setCurrentTime] = useState(0);
   const [notFound, setNotFound] = useState(false);
+  const [postBusy, setPostBusy] = useState<"cleanup" | "translate" | null>(null);
+  const [postError, setPostError] = useState<string | null>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
 
   const refetch = useCallback(async () => {
@@ -130,6 +136,26 @@ export default function JobDetail({ jobId }: { jobId: string }) {
     if (res.ok) {
       const updated = (await res.json()) as Segment;
       setSegments((prev) => prev.map((s) => (s.id === segmentId ? { ...s, ...updated } : s)));
+    }
+  };
+
+  const postprocess = async (action: "cleanup" | "translate") => {
+    if (!activeRunId) return;
+    setPostBusy(action);
+    setPostError(null);
+    try {
+      const res = await fetch(`/api/runs/${activeRunId}/postprocess`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
+      });
+      const body = await res.json();
+      if (!res.ok) setPostError(body.error ?? "Post-processing failed");
+      await refetch();
+    } catch (err) {
+      setPostError(err instanceof Error ? err.message : "Post-processing failed");
+    } finally {
+      setPostBusy(null);
     }
   };
 
@@ -226,7 +252,7 @@ export default function JobDetail({ jobId }: { jobId: string }) {
           )}
 
           {activeRun.status === "done" && (
-            <div className="flex items-center gap-2 text-sm">
+            <div className="flex flex-wrap items-center gap-2 text-sm">
               <span className="text-neutral-500">Export:</span>
               {(["srt", "vtt", "txt", "json"] as const).map((format) => (
                 <a
@@ -237,7 +263,31 @@ export default function JobDetail({ jobId }: { jobId: string }) {
                   {format}
                 </a>
               ))}
+
+              <span className="ml-4 text-neutral-500">Post-process:</span>
+              <button
+                onClick={() => postprocess("cleanup")}
+                disabled={postBusy !== null}
+                title="Punctuation and spacing pass — writes a separate layer, leaves the transcript untouched"
+                className="rounded border border-neutral-300 px-2 py-1 text-neutral-600 hover:bg-neutral-50 disabled:opacity-40 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900"
+              >
+                {postBusy === "cleanup" ? "Cleaning up…" : "Clean up"}
+              </button>
+              <button
+                onClick={() => postprocess("translate")}
+                disabled={postBusy !== null}
+                title="Burmese → English, one line per segment"
+                className="rounded border border-neutral-300 px-2 py-1 text-neutral-600 hover:bg-neutral-50 disabled:opacity-40 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900"
+              >
+                {postBusy === "translate" ? "Translating…" : "Translate"}
+              </button>
             </div>
+          )}
+
+          {postError && (
+            <p className="rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700 dark:bg-red-950/40 dark:text-red-300">
+              {postError}
+            </p>
           )}
 
           <ul className="space-y-1">
@@ -264,23 +314,43 @@ export default function JobDetail({ jobId }: { jobId: string }) {
                   >
                     {formatClock(segment.start_sec)}
                   </button>
-                  <textarea
-                    defaultValue={segment.edited_text ?? segment.text}
-                    key={`${segment.id}-${segment.edited_text ?? segment.text}`}
-                    rows={1}
-                    onBlur={(e) => {
-                      const value = e.target.value;
-                      if (value !== (segment.edited_text ?? segment.text)) {
-                        saveSegment(segment.id, value);
-                      }
-                    }}
-                    onInput={(e) => {
-                      const el = e.currentTarget;
-                      el.style.height = "auto";
-                      el.style.height = `${el.scrollHeight}px`;
-                    }}
-                    className="font-myanmar min-h-[2.2rem] w-full resize-none rounded border border-transparent bg-transparent px-2 py-1 text-[15px] leading-relaxed hover:border-neutral-200 focus:border-blue-400 focus:outline-none dark:hover:border-neutral-700"
-                  />
+                  <div className="min-w-0 flex-1">
+                    <textarea
+                      defaultValue={segment.edited_text ?? segment.text}
+                      key={`${segment.id}-${segment.edited_text ?? segment.text}`}
+                      rows={1}
+                      onBlur={(e) => {
+                        const value = e.target.value;
+                        if (value !== (segment.edited_text ?? segment.text)) {
+                          saveSegment(segment.id, value);
+                        }
+                      }}
+                      onInput={(e) => {
+                        const el = e.currentTarget;
+                        el.style.height = "auto";
+                        el.style.height = `${el.scrollHeight}px`;
+                      }}
+                      className="font-myanmar min-h-[2.2rem] w-full resize-none rounded border border-transparent bg-transparent px-2 py-1 text-[15px] leading-relaxed hover:border-neutral-200 focus:border-blue-400 focus:outline-none dark:hover:border-neutral-700"
+                    />
+                    {/* Editorial layer, read-only — the textarea above stays the
+                        source of truth so a cleanup pass never eats an edit. */}
+                    {segment.cleaned_text && (
+                      <p className="font-myanmar px-2 py-1 text-[15px] leading-relaxed text-neutral-600 dark:text-neutral-400">
+                        <span className="mr-2 font-sans text-[10px] uppercase tracking-wide text-neutral-400">
+                          clean
+                        </span>
+                        {segment.cleaned_text}
+                      </p>
+                    )}
+                    {segment.translation && (
+                      <p className="px-2 py-1 text-sm leading-relaxed text-neutral-600 dark:text-neutral-400">
+                        <span className="mr-2 text-[10px] uppercase tracking-wide text-neutral-400">
+                          en
+                        </span>
+                        {segment.translation}
+                      </p>
+                    )}
+                  </div>
                   <div className="flex shrink-0 flex-col gap-1 opacity-0 transition-opacity [li:hover_&]:opacity-100">
                     <button
                       onClick={() => convertSegment(segment, "zg2uni")}

@@ -64,6 +64,10 @@ function open(): Database.Database {
     `UPDATE runs SET status = 'error', error = 'interrupted by server restart', finished_at = datetime('now')
      WHERE status IN ('queued', 'chunking', 'running')`
   ).run();
+  // Drop runs from providers that no longer exist (the Whisper-family ones,
+  // removed because none could transcribe Burmese). Their provider id would no
+  // longer resolve, leaving dangling tabs in the UI. Segments cascade.
+  db.prepare(`DELETE FROM runs WHERE provider NOT IN ('google')`).run();
   return db;
 }
 

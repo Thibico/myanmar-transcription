@@ -42,3 +42,14 @@ next-env.d.ts
 
 # app data (audio uploads, sqlite db, secrets)
 /data/
+
+# local test fixtures and one-off transfer artifacts
+/test-audio/
+*.bundle
+
+# local research notes and setup docs — reference material, not project source
+/research/
+*.local.md
+
+# macOS
+.DS_Store
