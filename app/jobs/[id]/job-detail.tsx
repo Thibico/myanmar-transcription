@@ -1,0 +1,318 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+
+interface Job {
+  id: string;
+  filename: string;
+  bytes: number;
+  duration_sec: number | null;
+  status: string;
+}
+
+interface Run {
+  id: string;
+  provider: string;
+  model: string;
+  status: "queued" | "chunking" | "running" | "done" | "error";
+  error: string | null;
+  progress: number;
+  created_at: string;
+}
+
+interface Segment {
+  id: string;
+  run_id: string;
+  idx: number;
+  start_sec: number;
+  end_sec: number;
+  text: string;
+  edited_text: string | null;
+}
+
+interface ProviderInfo {
+  id: string;
+  label: string;
+  configured: boolean;
+}
+
+const STATUS_STYLES: Record<Run["status"], string> = {
+  queued: "bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300",
+  chunking: "bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300",
+  running: "bg-blue-100 text-blue-700 dark:bg-blue-950 dark:text-blue-300",
+  done: "bg-green-100 text-green-700 dark:bg-green-950 dark:text-green-300",
+  error: "bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300",
+};
+
+function formatClock(sec: number): string {
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${m}:${s.toFixed(1).padStart(4, "0")}`;
+}
+
+export default function JobDetail({ jobId }: { jobId: string }) {
+  const [job, setJob] = useState<Job | null>(null);
+  const [runs, setRuns] = useState<Run[]>([]);
+  const [segments, setSegments] = useState<Segment[]>([]);
+  const [providers, setProviders] = useState<ProviderInfo[]>([]);
+  const [activeRunId, setActiveRunId] = useState<string | null>(null);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [notFound, setNotFound] = useState(false);
+  const audioRef = useRef<HTMLAudioElement>(null);
+
+  const refetch = useCallback(async () => {
+    const res = await fetch(`/api/jobs/${jobId}`);
+    if (!res.ok) {
+      setNotFound(true);
+      return;
+    }
+    const data = await res.json();
+    setJob(data.job);
+    setRuns(data.runs);
+    setSegments(data.segments);
+    setActiveRunId((current) => current ?? data.runs[0]?.id ?? null);
+  }, [jobId]);
+
+  useEffect(() => {
+    refetch();
+    fetch("/api/providers")
+      .then((r) => r.json())
+      .then(setProviders);
+  }, [refetch]);
+
+  // Live progress over SSE; refetch segments when a run finishes.
+  useEffect(() => {
+    const source = new EventSource(`/api/jobs/${jobId}/stream`);
+    source.onmessage = (event) => {
+      const update = JSON.parse(event.data) as {
+        runId: string;
+        status: Run["status"];
+        progress: number;
+        error?: string | null;
+      };
+      setRuns((prev) => {
+        const known = prev.some((r) => r.id === update.runId);
+        if (!known) {
+          refetch();
+          return prev;
+        }
+        return prev.map((r) =>
+          r.id === update.runId
+            ? { ...r, status: update.status, progress: update.progress, error: update.error ?? r.error }
+            : r
+        );
+      });
+      if (update.status === "done") refetch();
+      if (update.status !== "queued") setActiveRunId((cur) => cur ?? update.runId);
+    };
+    return () => source.close();
+  }, [jobId, refetch]);
+
+  const startRun = async (providerId: string) => {
+    const res = await fetch(`/api/jobs/${jobId}/runs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ provider: providerId }),
+    });
+    if (res.ok) {
+      const { runId } = await res.json();
+      setActiveRunId(runId);
+    }
+    await refetch();
+  };
+
+  const saveSegment = async (segmentId: string, text: string) => {
+    const res = await fetch(`/api/segments/${segmentId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ edited_text: text }),
+    });
+    if (res.ok) {
+      const updated = (await res.json()) as Segment;
+      setSegments((prev) => prev.map((s) => (s.id === segmentId ? { ...s, ...updated } : s)));
+    }
+  };
+
+  const convertSegment = async (segment: Segment, direction: "zg2uni" | "uni2zg") => {
+    const res = await fetch("/api/myanmar/convert", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: segment.edited_text ?? segment.text, direction }),
+    });
+    if (res.ok) {
+      const { text } = await res.json();
+      await saveSegment(segment.id, text);
+    }
+  };
+
+  const activeRun = runs.find((r) => r.id === activeRunId) ?? null;
+  const activeSegments = useMemo(
+    () => segments.filter((s) => s.run_id === activeRunId),
+    [segments, activeRunId]
+  );
+
+  if (notFound) return <p className="text-sm text-neutral-500">Job not found.</p>;
+  if (!job) return <p className="text-sm text-neutral-500">Loading…</p>;
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-lg font-semibold">{job.filename}</h1>
+      </div>
+
+      <div className="sticky top-0 z-10 -mx-6 border-b border-neutral-200 bg-white/95 px-6 py-3 backdrop-blur dark:border-neutral-800 dark:bg-neutral-950/95">
+        <audio
+          ref={audioRef}
+          controls
+          preload="metadata"
+          src={`/api/jobs/${jobId}/audio`}
+          className="w-full"
+          onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+        />
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        {providers.map((p) => (
+          <button
+            key={p.id}
+            onClick={() => startRun(p.id)}
+            disabled={!p.configured}
+            title={p.configured ? undefined : "Configure in Settings first"}
+            className="rounded-lg border border-neutral-300 px-3 py-1.5 text-sm hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-neutral-700 dark:hover:bg-neutral-900"
+          >
+            Transcribe with {p.label}
+          </button>
+        ))}
+      </div>
+
+      {runs.length > 0 && (
+        <div className="flex flex-wrap gap-2 border-b border-neutral-200 pb-2 dark:border-neutral-800">
+          {runs.map((run) => (
+            <button
+              key={run.id}
+              onClick={() => setActiveRunId(run.id)}
+              className={`flex items-center gap-2 rounded-t-lg px-3 py-1.5 text-sm ${
+                run.id === activeRunId
+                  ? "bg-neutral-100 font-medium dark:bg-neutral-800"
+                  : "text-neutral-500 hover:text-neutral-900 dark:hover:text-neutral-100"
+              }`}
+            >
+              {run.provider}
+              <span className={`rounded-full px-2 py-0.5 text-[11px] ${STATUS_STYLES[run.status]}`}>
+                {run.status}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {activeRun && (
+        <div className="space-y-4">
+          {(activeRun.status === "running" ||
+            activeRun.status === "queued" ||
+            activeRun.status === "chunking") && (
+            <div className="h-2 overflow-hidden rounded-full bg-neutral-200 dark:bg-neutral-800">
+              <div
+                className="h-full rounded-full bg-blue-500 transition-all"
+                style={{ width: `${Math.max(5, activeRun.progress * 100)}%` }}
+              />
+            </div>
+          )}
+
+          {activeRun.status === "error" && (
+            <p className="rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700 dark:bg-red-950/40 dark:text-red-300">
+              {activeRun.error}
+            </p>
+          )}
+
+          {activeRun.status === "done" && (
+            <div className="flex items-center gap-2 text-sm">
+              <span className="text-neutral-500">Export:</span>
+              {(["srt", "vtt", "txt", "json"] as const).map((format) => (
+                <a
+                  key={format}
+                  href={`/api/runs/${activeRun.id}/export?format=${format}`}
+                  className="rounded border border-neutral-300 px-2 py-1 uppercase text-neutral-600 hover:bg-neutral-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-900"
+                >
+                  {format}
+                </a>
+              ))}
+            </div>
+          )}
+
+          <ul className="space-y-1">
+            {activeSegments.map((segment) => {
+              const isActive =
+                currentTime >= segment.start_sec && currentTime < segment.end_sec;
+              return (
+                <li
+                  key={segment.id}
+                  className={`flex gap-3 rounded-lg px-3 py-2 ${
+                    isActive ? "bg-blue-50 dark:bg-blue-950/30" : ""
+                  }`}
+                >
+                  <button
+                    onClick={() => {
+                      const audio = audioRef.current;
+                      if (audio) {
+                        audio.currentTime = segment.start_sec;
+                        audio.play();
+                      }
+                    }}
+                    className="mt-1 shrink-0 font-mono text-xs text-neutral-400 hover:text-blue-600"
+                    title="Jump to this segment"
+                  >
+                    {formatClock(segment.start_sec)}
+                  </button>
+                  <textarea
+                    defaultValue={segment.edited_text ?? segment.text}
+                    key={`${segment.id}-${segment.edited_text ?? segment.text}`}
+                    rows={1}
+                    onBlur={(e) => {
+                      const value = e.target.value;
+                      if (value !== (segment.edited_text ?? segment.text)) {
+                        saveSegment(segment.id, value);
+                      }
+                    }}
+                    onInput={(e) => {
+                      const el = e.currentTarget;
+                      el.style.height = "auto";
+                      el.style.height = `${el.scrollHeight}px`;
+                    }}
+                    className="font-myanmar min-h-[2.2rem] w-full resize-none rounded border border-transparent bg-transparent px-2 py-1 text-[15px] leading-relaxed hover:border-neutral-200 focus:border-blue-400 focus:outline-none dark:hover:border-neutral-700"
+                  />
+                  <div className="flex shrink-0 flex-col gap-1 opacity-0 transition-opacity [li:hover_&]:opacity-100">
+                    <button
+                      onClick={() => convertSegment(segment, "zg2uni")}
+                      className="rounded border border-neutral-200 px-1.5 text-[10px] text-neutral-500 hover:bg-neutral-50 dark:border-neutral-700 dark:hover:bg-neutral-900"
+                      title="Convert Zawgyi → Unicode"
+                    >
+                      Z→U
+                    </button>
+                    <button
+                      onClick={() => convertSegment(segment, "uni2zg")}
+                      className="rounded border border-neutral-200 px-1.5 text-[10px] text-neutral-500 hover:bg-neutral-50 dark:border-neutral-700 dark:hover:bg-neutral-900"
+                      title="Convert Unicode → Zawgyi"
+                    >
+                      U→Z
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+
+          {activeRun.status === "done" && activeSegments.length === 0 && (
+            <p className="text-sm text-neutral-500">The provider returned no speech segments.</p>
+          )}
+        </div>
+      )}
+
+      {runs.length === 0 && (
+        <p className="text-sm text-neutral-500">
+          No transcription runs yet — pick a provider above to start one.
+        </p>
+      )}
+    </div>
+  );
+}
