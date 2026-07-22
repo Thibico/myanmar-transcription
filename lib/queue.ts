@@ -4,6 +4,7 @@ import crypto from "node:crypto";
 import { getDb, type JobRow, type RunRow } from "./db";
 import { getProvider } from "./providers";
 import { normalizeMyanmarText } from "./myanmar";
+import { cleanupChunks, prepareChunks } from "./audio/chunk";
 
 export interface RunEvent {
   jobId: string;
@@ -81,44 +82,70 @@ async function executeRun(runId: string): Promise<void> {
 
   if (!provider) return fail(`Unknown provider "${run.provider}"`);
   if (!fs.existsSync(job.path)) return fail("Uploaded audio file is missing on disk");
-  if (job.bytes > provider.maxChunkBytes) {
-    return fail(
-      `File is ${(job.bytes / 1024 / 1024).toFixed(1)}MB, over the ${Math.round(
-        provider.maxChunkBytes / 1024 / 1024
-      )}MB ${provider.label} limit — chunking for long files lands in a follow-up release`
-    );
-  }
 
-  updateRun(runId, { status: "running", progress: 0.05, chunks_total: 1, chunks_done: 0 });
-  emit({ jobId: run.job_id, runId, status: "running", progress: 0.05 });
+  const insert = db.prepare(
+    `INSERT INTO segments (id, run_id, idx, start_sec, end_sec, text)
+     VALUES (?, ?, ?, ?, ?, ?)`
+  );
 
   try {
-    const segments = await withRetry(() =>
-      provider.transcribeChunk(job.path, { languageCode: "my", offsetSec: 0 })
-    );
+    // Normalize to 16kHz mono and split to fit the provider's per-request caps.
+    updateRun(runId, { status: "chunking", progress: 0.02 });
+    emit({ jobId: run.job_id, runId, status: "chunking", progress: 0.02 });
 
-    const insert = db.prepare(
-      `INSERT INTO segments (id, run_id, idx, start_sec, end_sec, text)
-       VALUES (?, ?, ?, ?, ?, ?)`
-    );
-    db.transaction(() => {
-      db.prepare("DELETE FROM segments WHERE run_id = ?").run(runId);
-      segments.forEach((s, idx) => {
-        const text = normalizeMyanmarText(s.text);
-        if (!text) return;
-        insert.run(crypto.randomUUID(), runId, idx, s.startSec, s.endSec, text);
-      });
-    })();
+    const chunks = await prepareChunks(job.path, runId, {
+      maxBytes: provider.maxChunkBytes,
+      maxSeconds: provider.maxChunkSeconds,
+    });
+    if (chunks.length === 0) return fail("Audio produced no usable chunks");
+
+    updateRun(runId, {
+      status: "running",
+      progress: 0.05,
+      chunks_total: chunks.length,
+      chunks_done: 0,
+    });
+    emit({ jobId: run.job_id, runId, status: "running", progress: 0.05 });
+
+    db.prepare("DELETE FROM segments WHERE run_id = ?").run(runId);
+
+    // Insert per chunk rather than at the end, so a long file shows partial
+    // results as it goes and a late failure doesn't discard earlier work.
+    let idx = 0;
+    for (const [i, chunk] of chunks.entries()) {
+      const segments = await withRetry(() =>
+        provider.transcribeChunk(chunk.path, {
+          languageCode: "my-MM",
+          offsetSec: chunk.offsetSec,
+          durationSec: chunk.durationSec,
+        })
+      );
+
+      db.transaction(() => {
+        for (const s of segments) {
+          const text = normalizeMyanmarText(s.text);
+          if (!text) continue;
+          insert.run(crypto.randomUUID(), runId, idx++, s.startSec, s.endSec, text);
+        }
+      })();
+
+      const done = i + 1;
+      const progress = 0.05 + (done / chunks.length) * 0.95;
+      updateRun(runId, { chunks_done: done, progress });
+      emit({ jobId: run.job_id, runId, status: "running", progress });
+    }
 
     updateRun(runId, {
       status: "done",
       progress: 1,
-      chunks_done: 1,
+      chunks_done: chunks.length,
       finished_at: new Date().toISOString(),
     });
     emit({ jobId: run.job_id, runId, status: "done", progress: 1 });
   } catch (err) {
     fail(err instanceof Error ? err.message : String(err));
+  } finally {
+    cleanupChunks(runId);
   }
 }
 

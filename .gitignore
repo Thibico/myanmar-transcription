@@ -32,6 +32,8 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
+# …but the template carries no secrets and is worth committing
+!.env.example
 
 # vercel
 .vercel
@@ -42,3 +44,19 @@ next-env.d.ts
 
 # app data (audio uploads, sqlite db, secrets)
 /data/
+
+# service-account keys — anything in here can spend against your billing account
+/keys/
+*service-account*.json
+*-credentials.json
+
+# local test fixtures and one-off transfer artifacts
+/test-audio/
+*.bundle
+
+# local research notes and setup docs — reference material, not project source
+/research/
+*.local.md
+
+# macOS
+.DS_Store
