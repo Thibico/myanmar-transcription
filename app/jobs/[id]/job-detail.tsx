@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 interface Job {
   id: string;
@@ -47,6 +47,56 @@ const STATUS_STYLES: Record<Run["status"], string> = {
   done: "bg-green-100 text-green-700 dark:bg-green-950 dark:text-green-300",
   error: "bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300",
 };
+
+/**
+ * Textarea that grows to fit its content instead of scrolling internally.
+ *
+ * Sizing has to happen on mount, not just on input: segments arrive already
+ * populated, so a resize-on-type-only handler leaves every row stuck at one
+ * line with the rest clipped. It also re-runs on window resize, because
+ * changing the width rewraps the text and changes the required height.
+ */
+function AutoGrowTextarea({
+  defaultValue,
+  onCommit,
+  className,
+}: {
+  defaultValue: string;
+  onCommit: (value: string) => void;
+  className?: string;
+}) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+
+  const resize = useCallback(() => {
+    const el = ref.current;
+    if (!el) return;
+    // Collapse first — scrollHeight only shrinks if the box isn't already tall.
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight}px`;
+  }, []);
+
+  // Layout effect so the row is correctly sized before the browser paints,
+  // avoiding a visible one-line flash on load.
+  useLayoutEffect(resize, [resize, defaultValue]);
+
+  useEffect(() => {
+    window.addEventListener("resize", resize);
+    return () => window.removeEventListener("resize", resize);
+  }, [resize]);
+
+  return (
+    <textarea
+      ref={ref}
+      defaultValue={defaultValue}
+      rows={1}
+      onInput={resize}
+      onBlur={(e) => {
+        if (e.target.value !== defaultValue) onCommit(e.target.value);
+      }}
+      className={className}
+    />
+  );
+}
 
 function formatClock(sec: number): string {
   const m = Math.floor(sec / 60);
@@ -315,27 +365,16 @@ export default function JobDetail({ jobId }: { jobId: string }) {
                     {formatClock(segment.start_sec)}
                   </button>
                   <div className="min-w-0 flex-1">
-                    <textarea
-                      defaultValue={segment.edited_text ?? segment.text}
+                    <AutoGrowTextarea
                       key={`${segment.id}-${segment.edited_text ?? segment.text}`}
-                      rows={1}
-                      onBlur={(e) => {
-                        const value = e.target.value;
-                        if (value !== (segment.edited_text ?? segment.text)) {
-                          saveSegment(segment.id, value);
-                        }
-                      }}
-                      onInput={(e) => {
-                        const el = e.currentTarget;
-                        el.style.height = "auto";
-                        el.style.height = `${el.scrollHeight}px`;
-                      }}
-                      className="font-myanmar min-h-[2.2rem] w-full resize-none rounded border border-transparent bg-transparent px-2 py-1 text-[15px] leading-relaxed hover:border-neutral-200 focus:border-blue-400 focus:outline-none dark:hover:border-neutral-700"
+                      defaultValue={segment.edited_text ?? segment.text}
+                      onCommit={(value) => saveSegment(segment.id, value)}
+                      className="font-myanmar w-full resize-none overflow-hidden rounded border border-transparent bg-transparent px-2 py-1 text-[15px] leading-loose hover:border-neutral-200 focus:border-blue-400 focus:outline-none dark:hover:border-neutral-700"
                     />
                     {/* Editorial layer, read-only — the textarea above stays the
                         source of truth so a cleanup pass never eats an edit. */}
                     {segment.cleaned_text && (
-                      <p className="font-myanmar px-2 py-1 text-[15px] leading-relaxed text-neutral-600 dark:text-neutral-400">
+                      <p className="font-myanmar px-2 py-1 text-[15px] leading-loose text-neutral-600 dark:text-neutral-400">
                         <span className="mr-2 font-sans text-[10px] uppercase tracking-wide text-neutral-400">
                           clean
                         </span>
