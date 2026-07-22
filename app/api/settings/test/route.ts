@@ -19,8 +19,23 @@ export async function POST(request: Request) {
 
 async function testGoogle() {
   const { saJson, projectId, region } = googleConfig();
-  if (!saJson) return NextResponse.json({ ok: false, error: "No service-account JSON saved" });
-  if (!projectId) return NextResponse.json({ ok: false, error: "No project ID saved" });
+  if (!saJson) {
+    // Distinguish "nothing configured" from "configured but the file is unreadable"
+    // — otherwise a typo'd path looks identical to an empty setup.
+    const path = process.env.GOOGLE_APPLICATION_CREDENTIALS;
+    return NextResponse.json({
+      ok: false,
+      error: path
+        ? `Could not read the service-account file at GOOGLE_APPLICATION_CREDENTIALS (${path})`
+        : "No service-account JSON saved",
+    });
+  }
+  if (!projectId) {
+    return NextResponse.json({
+      ok: false,
+      error: "No project ID saved, and the service-account JSON has no project_id field",
+    });
+  }
 
   try {
     // Minting a token exercises the credential; listing recognizers additionally

@@ -40,10 +40,47 @@ function parseOffset(value: string | undefined): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
+/**
+ * Service-account JSON, resolved in order: the Settings UI, then a raw
+ * GOOGLE_SA_JSON blob, then the file GOOGLE_APPLICATION_CREDENTIALS points at.
+ *
+ * The file path is the ergonomic option — it is GCP's own convention, and it
+ * avoids collapsing a multi-line key into one escaped `.env` line, which is
+ * easy to corrupt and produces a confusing "not valid JSON" error later.
+ */
+function resolveServiceAccountJson(): string | null {
+  const stored = getSetting("google_sa_json");
+  if (stored) return stored;
+
+  const credentialsPath = process.env.GOOGLE_APPLICATION_CREDENTIALS;
+  if (credentialsPath) {
+    try {
+      return fs.readFileSync(credentialsPath, "utf8");
+    } catch {
+      // Fall through to "not configured" rather than throwing here — the
+      // Settings test button reports it with context.
+      return null;
+    }
+  }
+  return null;
+}
+
+/** Service-account JSON carries its own project_id — use it when none is set. */
+function projectIdFrom(saJson: string | null): string | null {
+  if (!saJson) return null;
+  try {
+    const parsed = JSON.parse(saJson) as { project_id?: string };
+    return parsed.project_id ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export function googleConfig() {
+  const saJson = resolveServiceAccountJson();
   return {
-    saJson: getSetting("google_sa_json"),
-    projectId: getSetting("google_project_id"),
+    saJson,
+    projectId: getSetting("google_project_id") ?? projectIdFrom(saJson),
     region: getSetting("google_region") ?? "asia-southeast1",
     model: getSetting("google_model") ?? "chirp_2",
   };
